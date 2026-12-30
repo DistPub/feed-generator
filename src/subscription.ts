@@ -3,7 +3,7 @@ import {
   isCommit,
 } from './lexicon/types/com/atproto/sync/subscribeRepos'
 import { CreateOp, FirehoseSubscriptionBase, getOpsByType, OperationsByType } from './util/subscription'
-import { authorPostNotGoodTopic, extractTags, getBW, isBot, isNSFW, isNotChineseWebsite, isNotGoodTag, isNotGoodUser, putBW, removeFromDB, signLabel, SPAM_FACET_COUNT } from './bw'
+import { authorPostNotGoodTopic, extractTags, getBW, getTextWithoutFacets, isBot, isFragmentedText, isNSFW, isNotChineseWebsite, isNotGoodTag, isNotGoodUser, putBW, removeFromDB, signLabel, stripRanges, FRAG_MAX_MEAN_LEN, FRAG_MIN_SHORT_RATIO, SPAM_FACET_COUNT } from './bw'
 import { Record } from './lexicon/types/app/bsky/feed/post';
 import { getDid, getPostByUri, seq } from './config';
 import { delayToSync, getDB } from './dbpool';
@@ -133,60 +133,6 @@ function getTextWithoutLink(record: Record) {
   })
   const ignores = links.map(item => item.index)
   return stripRanges(record.text, ignores)
-}
-
-// 去掉所有 facet（link/mention/tag）覆盖的区间，用于判断正文是否只剩富文本
-function getTextWithoutFacets(record: Record) {
-  const ignores = (record.facets ?? []).map(item => item.index)
-  return stripRanges(record.text, ignores)
-}
-
-// AT Protocol facet 的 byteStart/byteEnd 是 UTF-8 字节偏移（byteEnd 排他），
-// 需换算为 JS 字符串（UTF-16 code unit）索引后才能用 slice 正确切除
-const utf8Encoder = new TextEncoder()
-function utf8OffsetToIndex(str: string, byteOffset: number): number {
-  let bytes = 0
-  let units = 0
-  for (const ch of str) {
-    const chBytes = utf8Encoder.encode(ch).length
-    if (bytes + chBytes > byteOffset) break
-    bytes += chBytes
-    units += ch.length
-  }
-  return units
-}
-
-// 去掉给定区间（每个合并后区间替换为单个空格），自动处理乱序、重叠、越界
-function stripRanges(str: string, ignores: Array<{ byteStart: number, byteEnd: number }>) {
-  const ranges = ignores
-    .map(item => {
-      return {
-        s: Math.max(0, utf8OffsetToIndex(str, item.byteStart)),
-        e: Math.min(str.length, utf8OffsetToIndex(str, item.byteEnd)),
-      }
-    })
-    .filter(item => item.e > item.s)
-    .sort((a, b) => a.s - b.s)
-
-  // 合并重叠/相邻区间
-  const merged: Array<{ s: number, e: number }> = []
-  for (const range of ranges) {
-    const last = merged[merged.length - 1]
-    if (last && range.s <= last.e) {
-      if (range.e > last.e) last.e = range.e
-    } else {
-      merged.push({ ...range })
-    }
-  }
-
-  let out = ''
-  let pos = 0
-  for (const range of merged) {
-    out += str.slice(pos, range.s) + ' '
-    pos = range.e
-  }
-  out += str.slice(pos)
-  return out
 }
 
 export class FirehoseSubscription extends FirehoseSubscriptionBase {
@@ -336,6 +282,17 @@ export class FirehoseSubscription extends FirehoseSubscriptionBase {
         if (tags.length + linkCount + externalCount >= SPAM_FACET_COUNT) {
           selectPost = false
           console.log(`[FirehoseSubscription]too many facets(tags ${tags.length} + links ${linkCount} + external ${externalCount}), ban ${post.author}`)
+          await banAuthor()
+        }
+      }
+
+      // 文本破碎度检查：平均片段长与短片段占比 P4 同时超阈值，视为关键词堆叠垃圾帖
+      // 先剥掉所有 facet 覆盖区间（链接/提及/标签），只在自写正文上判破碎度
+      if (selectPost) {
+        const fragText = getTextWithoutFacets(post.record)
+        if (isFragmentedText(fragText)) {
+          selectPost = false
+          console.log(`[FirehoseSubscription]fragmented text (mean <= ${FRAG_MAX_MEAN_LEN}, p4 >= ${FRAG_MIN_SHORT_RATIO}), ban ${post.author}`)
           await banAuthor()
         }
       }
