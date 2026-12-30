@@ -1,6 +1,7 @@
 import { formatDate, getDB, getOffsetDate, storage } from './dbpool'
 import { getDid, seq, urlPattern } from './config'
 import { Database } from './db'
+import { sql } from 'kysely'
 
 export async function getBW(did: string, fallback: boolean = true) {
     let today = new Date()
@@ -58,6 +59,8 @@ export async function getBW(did: string, fallback: boolean = true) {
       }
       return ret
     }
+    // 远端返回 error 时兜底为未知，避免调用方拿到 undefined
+    return { did, bot: -1, nsfw: -1 }
   } catch (error) {
     console.error(`restore from bsky labels error ${url.toString()}`, error)
     if (fallback) {
@@ -333,6 +336,35 @@ export async function isNotGoodTopic(topic: string) {
   let rows = await db.selectFrom('not_good_topic')
   .selectAll()
   .where('not_good_topic.topic', '=', topic)
+  .execute()
+  return rows.length
+}
+
+// 不良标签列表存于 not.db 的 not_good_tag 表（gh actions 生成，随 not.db 定时同步），
+// 列表侧统一存不带 # 的小写裸标签；比较时归一化：去首尾 # + 转小写。
+// 注意 facet 的 tag 字段规范上不带 #，但双井号标签（##xx）及部分第三方客户端
+// 生成的 #xx# 会带，统一剥掉保证口径一致。
+// 表存在性做模块级缓存，not.db 同步替换后需调 invalidateNotGoodTagCache 刷新
+let notGoodTagTableExists: boolean | null = null
+export function invalidateNotGoodTagCache() {
+  notGoodTagTableExists = null
+}
+export async function isNotGoodTag(tag: string) {
+  let db = await getDB('not.db', false, false)
+  if (notGoodTagTableExists === null) {
+    const tables = await sql<{ name: string }>`select name from sqlite_master where type = 'table' and name = 'not_good_tag'`.execute(db)
+    notGoodTagTableExists = tables.rows.length > 0
+    if (!notGoodTagTableExists) {
+      console.warn('not.db missing not_good_tag table, skip tag check')
+    }
+  }
+  if (!notGoodTagTableExists) {
+    return false
+  }
+  const normalized = tag.toLowerCase().replace(/^#+/, '').replace(/#+$/, '')
+  const rows = await db.selectFrom('not_good_tag')
+  .selectAll()
+  .where('not_good_tag.tag', '=', normalized)
   .execute()
   return rows.length
 }

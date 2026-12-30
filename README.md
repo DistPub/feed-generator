@@ -1,11 +1,14 @@
 ### feed数据源过滤
 
 1. 回复，转发，引用没有发表text和media就是纯引用相当于转发，过滤掉
-2. 中文内容（语言不包含日语和韩语，因为这两种语言有些字符会被识别为中文），未知内容语言则检测：需要包含汉语字符，不包含日语和韩语字符（排除日文和韩文）
-3. 当作者是机器人，post不包含external，过滤掉
-4. 当作者是机器人，post包含external链接，判断链接标题描述是否中文内容，不是过滤掉，是再判断hostname，非中国国别域名过滤掉，是再判断社区类网站或非中国网站，过滤掉
-5. 当post不包含图片，入post库
-6. 当post包含图片（可能来自于引用），且post自身没有标记，进入nsfw复核流程
+2. 帖子带 facets（link/mention/tag）时，正文去掉所有 facet 覆盖区间后为空或空白，过滤掉
+3. 中文内容（白名单式判定：必须含汉语字符，其余仅允许字母数字标点符号空白和常见 emoji，以及通行字符：全角字母数字、注音、圈号数字、零宽字符，日语韩语字符一律拒绝），判定范围是正文加外链标题（不含链接描述），未知内容语言则检测：langs 含 zh 且不含 ja/ko，再对正文加外链标题的整体做语种检测
+4. 当作者是机器人，post不包含external，过滤掉
+5. 当作者是机器人，post包含external链接，判断链接标题（不含描述，与第3条口径一致）是否中文内容，不是过滤掉，是再判断hostname，非中国国别域名过滤掉，是再判断社区类网站或非中国网站，过滤掉
+6. 当post不包含图片，入post库
+7. 当post包含图片（可能来自于引用，含 app.bsky.embed.images 与 app.bsky.embed.gallery 图库嵌入，图库字段为 items），且post自身没有标记，进入nsfw复核流程
+8. 帖子带标签facet（tag），标签内容命中不良标签列表（not.db 的 not_good_tag 表，随 not.db 定时同步，列表存不带#的小写裸标签；比较时归一化：去首尾# + 转小写，兼容双井号标签和 #xx# 风格），标记bot=1并删除该作者已有帖子
+9. 单帖 tag facet 数 + link facet 数 + 外部链接数（自身 embed.external，引用帖内层不计）大于等于 5，视为营销/垃圾帖，标记bot=1并删除该作者已有帖子（阈值 SPAM_FACET_COUNT 常量可调）
 
 ### 定时任务
 
@@ -15,7 +18,7 @@
 
 #### 内容检测规则
 
-1. regex `/^(?=.*\p{Script=Han})(?!.*[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}])[\s\S]*$/us`
+1. regex `/^(?=.*\p{Script=Han})[\p{Script=Han}a-zA-Z0-9\p{P}\p{S}\p{Z}\s\p{Extended_Pictographic}\u200D\uFE0E\uFE0F\u{1F1E6}-\u{1F1FF}\u{1F3FB}-\u{1F3FF}\u20E3]*$/su`（白名单式：含汉字，且所有字符都在白名单内；`s` 标志使 Han 前瞻跨行）
 
 #### 机器人判定规则
 

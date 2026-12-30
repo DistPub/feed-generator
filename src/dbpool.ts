@@ -20,11 +20,15 @@ type NotGoodUser = {
 type NotGoodTopic = {
   topic: string
 }
+type NotGoodTag = {
+  tag: string
+}
 type DatabaseSchema = {
     black_white: BlackWhite
     not_chinese_website: NotChineseWebsite
     not_good_user: NotGoodUser
     not_good_topic: NotGoodTopic
+    not_good_tag: NotGoodTag
 }
 const createDb = (location: string): Database => {
   return new Kysely<DatabaseSchema>({
@@ -151,7 +155,7 @@ function downloadFile(url, savePath) {
 }
 
 import { seq } from './config'
-import { computeBot, getBW, signLabel } from './bw'
+import { computeBot, getBW, invalidateNotGoodTagCache, signLabel } from './bw'
 export const delayToSync = {time: new Date(0)}
 export async function syncDBFile() {
   const now = new Date()
@@ -178,6 +182,7 @@ export async function syncDBFile() {
     console.log(error)
   }
   let db = await getDB(key, false, false, false)
+  invalidateNotGoodTagCache()
   let new_not = await db.selectFrom('not_good_user')
   .selectAll()
   .execute()

@@ -3,7 +3,7 @@ import {
   isCommit,
 } from './lexicon/types/com/atproto/sync/subscribeRepos'
 import { CreateOp, FirehoseSubscriptionBase, getOpsByType, OperationsByType } from './util/subscription'
-import { authorPostNotGoodTopic, getBW, isBot, isNSFW, isNotChineseWebsite, isNotGoodUser, putBW, removeFromDB, signLabel } from './bw'
+import { authorPostNotGoodTopic, getBW, isBot, isNSFW, isNotChineseWebsite, isNotGoodTag, isNotGoodUser, putBW, removeFromDB, signLabel } from './bw'
 import { Record } from './lexicon/types/app/bsky/feed/post';
 import { getDid, getPostByUri, seq } from './config';
 import { delayToSync, getDB } from './dbpool';
@@ -11,7 +11,15 @@ import { tokenize, removeUrlsAndMentions, zhTokenSeparator, getTopics } from './
 import { Database } from './db';
 import { detect } from 'tinyld'
 
-const regex = /^(?=.*\p{Script=Han})(?!.*[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}])[\s\S]*$/us;
+// 白名单式中文判定：必须含汉字；除汉字外仅允许字母数字/标点/符号/空白/
+// 常见 emoji（含 ZWJ 序列、变体选择符、肤色修饰、区域指示符旗帜、按键组合符），
+// 以及中文社区通行字符：全角字母数字（ＡＢＣ１２３）、注音（ㄅㄆㄇ）、
+// 圈号数字（①②③ 等 \p{No}）、零宽空格/零宽不连字。
+// 日/韩假名、谚文及其他非白名单字符一律拒绝；s 标志使前瞻跨行匹配。
+const regex = /^(?=.*\p{Script=Han})[\p{Script=Han}\p{Script=Bopomofo}\u00B7\u02C7\u02C9-\u02CB\u02D9a-zA-Z0-9\uFF10-\uFF19\uFF21-\uFF3A\uFF41-\uFF5A\p{P}\p{S}\p{Z}\s\p{No}\u200B\u200C\u200D\uFE0E\uFE0F\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}\u{1F3FB}-\u{1F3FF}\u20E3]*$/su;
+
+// 单帖富文本垃圾阈值：tag facet 数 + link facet 数 + 外部链接数 达到该值判 bot
+const SPAM_FACET_COUNT = 5
 
 function getEmbedImgurls(author: string, embed: any, comeFromSub: boolean) {
   let imgUrls: any = null
@@ -116,19 +124,61 @@ function getTextWithoutLink(record: Record) {
     return types.includes('app.bsky.richtext.facet#link')
   })
   const ignores = links.map(item => item.index)
-  let str = record.text
-  const len = str.length;
-  for (const ignore of ignores) {
-    const s = Math.max(0, ignore.byteStart);
-    const e = Math.min(len - 1, ignore.byteEnd);
-    if (s > e) return str;                 // 非法区间直接返回原串
-    str = (
-      str.slice(0, s) +                     // 前面不动
-      ' '.repeat(e - s + 1) +               // 中间替换成空格
-      str.slice(e + 1)                      // 后面不动
-    );
+  return stripRanges(record.text, ignores)
+}
+
+// 去掉所有 facet（link/mention/tag）覆盖的区间，用于判断正文是否只剩富文本
+function getTextWithoutFacets(record: Record) {
+  const ignores = (record.facets ?? []).map(item => item.index)
+  return stripRanges(record.text, ignores)
+}
+
+// AT Protocol facet 的 byteStart/byteEnd 是 UTF-8 字节偏移（byteEnd 排他），
+// 需换算为 JS 字符串（UTF-16 code unit）索引后才能用 slice 正确切除
+const utf8Encoder = new TextEncoder()
+function utf8OffsetToIndex(str: string, byteOffset: number): number {
+  let bytes = 0
+  let units = 0
+  for (const ch of str) {
+    const chBytes = utf8Encoder.encode(ch).length
+    if (bytes + chBytes > byteOffset) break
+    bytes += chBytes
+    units += ch.length
   }
-  return str
+  return units
+}
+
+// 去掉给定区间（每个合并后区间替换为单个空格），自动处理乱序、重叠、越界
+function stripRanges(str: string, ignores: Array<{ byteStart: number, byteEnd: number }>) {
+  const ranges = ignores
+    .map(item => {
+      return {
+        s: Math.max(0, utf8OffsetToIndex(str, item.byteStart)),
+        e: Math.min(str.length, utf8OffsetToIndex(str, item.byteEnd)),
+      }
+    })
+    .filter(item => item.e > item.s)
+    .sort((a, b) => a.s - b.s)
+
+  // 合并重叠/相邻区间
+  const merged: Array<{ s: number, e: number }> = []
+  for (const range of ranges) {
+    const last = merged[merged.length - 1]
+    if (last && range.s <= last.e) {
+      if (range.e > last.e) last.e = range.e
+    } else {
+      merged.push({ ...range })
+    }
+  }
+
+  let out = ''
+  let pos = 0
+  for (const range of merged) {
+    out += str.slice(pos, range.s) + ' '
+    pos = range.e
+  }
+  out += str.slice(pos)
+  return out
 }
 
 export class FirehoseSubscription extends FirehoseSubscriptionBase {
@@ -155,6 +205,13 @@ export class FirehoseSubscription extends FirehoseSubscriptionBase {
             return false
           }
         }
+        // 有 facets 的帖子：去掉所有 facet 覆盖区间后，正文为空/空白则丢弃
+        if (create.record?.facets?.length) {
+          const text: string = getTextWithoutFacets(create.record)
+          if (text.trim() === '') {
+            return false
+          }
+        }
         return true
       })
       .filter((create) => {
@@ -162,7 +219,8 @@ export class FirehoseSubscription extends FirehoseSubscriptionBase {
         let content = create.record.text
         if (create.record?.embed?.external) {
           let external = create.record.embed.external as any
-          content += external.title + external.description
+          // 只拼链接标题，描述不参与中文判定
+          content += external.title ?? ''
         }
 
         let matched = regex.test(content)
@@ -214,7 +272,8 @@ export class FirehoseSubscription extends FirehoseSubscriptionBase {
       }
 
       let external = create.record.embed.external as any
-      const externalContent = external.title + external.description
+      // 与中文判定口径一致：只看链接标题，不含描述
+      const externalContent = external.title ?? ''
       let matched = regex.test(externalContent)
       if (!matched) {
         continue
@@ -235,18 +294,58 @@ export class FirehoseSubscription extends FirehoseSubscriptionBase {
     // skip not good topic
     const selectGoodTopic: boolean[] = []
     for (let post of postsToCreates) {
-      const imgUrls = await getPostImgurls(post)
-      imageCache[post.uri] = imgUrls
-      const topics = await computeTopic(post, imgUrls, this.db)
-
       let selectPost = true
-      if (topics.length) {
-        if (await authorPostNotGoodTopic(post.author, topics)) {
+
+      // 话题过滤前置：标签 facet 检查 + 富文本计数（便宜检查提前，省去 OCR 等重开销）
+      const features = (post.record?.facets ?? [])
+        .map(item => item.features)
+        .reduce((s, t) => [...s, ...t], [])
+      const tags = features
+        .filter(item => item.$type === 'app.bsky.richtext.facet#tag')
+        .map(item => (item as any).tag)
+        .filter(t => typeof t === 'string' && t !== '')
+
+      const banAuthor = async () => {
+        let ret = await getBW(post.author)
+        ret.bot = 1
+        await putBW([ret])
+        await removeFromDB(post.author)
+      }
+
+      // 标签命中不良标签列表：标记 bot=1 并删除已有帖子
+      for (let tag of tags) {
+        if (await isNotGoodTag(tag)) {
           selectPost = false
-          let ret = await getBW(post.author)
-          ret.bot = 1
-          await putBW([ret])
-          await removeFromDB(post.author)
+          console.log(`[FirehoseSubscription]bad tag ${tag}, ban ${post.author}`)
+          await banAuthor()
+          break
+        }
+      }
+
+      // 单帖 tag facet 数 + link facet 数 + 外部链接数 >= 阈值：视为营销/垃圾帖
+      if (selectPost) {
+        const linkCount = features.filter(item => item.$type === 'app.bsky.richtext.facet#link').length
+        const externalCount = post.record?.embed?.external ? 1 : 0
+        if (tags.length + linkCount + externalCount >= SPAM_FACET_COUNT) {
+          selectPost = false
+          console.log(`[FirehoseSubscription]too many facets(tags ${tags.length} + links ${linkCount} + external ${externalCount}), ban ${post.author}`)
+          await banAuthor()
+        }
+      }
+
+      if (selectPost) {
+        const imgUrls = await getPostImgurls(post)
+        imageCache[post.uri] = imgUrls
+        const topics = await computeTopic(post, imgUrls, this.db)
+
+        if (topics.length) {
+          if (await authorPostNotGoodTopic(post.author, topics)) {
+            selectPost = false
+            let ret = await getBW(post.author)
+            ret.bot = 1
+            await putBW([ret])
+            await removeFromDB(post.author)
+          }
         }
       }
       selectGoodTopic.push(selectPost)
