@@ -379,13 +379,13 @@ export class FirehoseSubscription extends FirehoseSubscriptionBase {
         let refAuthor = ''
         let [a, b] = imgUrls.split(';')
 
-        if (a) a_nsfw = await isNSFW(post.author)
+        if (a) a_nsfw = await isNSFW(post.author, true, post.uri)
 
           // ref a record
         if (b) {
           let uri = post.record.embed.record.uri || post.record.embed.record.record.uri
           refAuthor = getDid(uri)
-          b_nsfw = await isNSFW(refAuthor)
+          b_nsfw = await isNSFW(refAuthor, true, uri)
         }
 
         if (a_nsfw === -1 || b_nsfw === -1) {

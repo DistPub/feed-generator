@@ -232,8 +232,10 @@ const nsfw_labels: string[] = [
   "sexual",
   "nudity",
 ]
-async function fetchModRs(did: string) {
-  let aturi = `at://${did}/app.bsky.feed.post/*`
+// postUri 可选：传入帖子完整 uri 时精确查询该帖（MOD_API 已临时禁用通配符 uriPatterns 查询，
+// 通配查询会直接报错导致自动判定恒为未知）；不传时保持原有按作者通配查询的兜底行为
+async function fetchModRs(did: string, postUri?: string) {
+  let aturi = postUri ?? `at://${did}/app.bsky.feed.post/*`
   let url = `${process.env.MOD_API}/xrpc/com.atproto.label.queryLabels?uriPatterns=${encodeURIComponent(aturi)}&limit=50`
 
   let data;
@@ -266,7 +268,7 @@ async function fetchModRs(did: string) {
   return 0
 }
 
-export async function isNSFW(did: string, useCache: boolean = true) {
+export async function isNSFW(did: string, useCache: boolean = true, postUri?: string) {
     // try cache
     let ret = await getBW(did)
 
@@ -275,14 +277,14 @@ export async function isNSFW(did: string, useCache: boolean = true) {
     }
 
     if (useCache && ret.nsfw === 0) {
-      if (await fetchModRs(did) === 1) {
+      if (await fetchModRs(did, postUri) === 1) {
         ret.nsfw = 1
         await putBW([ret])
       }
       return ret.nsfw
     }
 
-    let nsfw = await fetchModRs(did)
+    let nsfw = await fetchModRs(did, postUri)
 
     if (nsfw === 1) {
       ret.nsfw = 1

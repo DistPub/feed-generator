@@ -211,7 +211,7 @@ export default function (server: Server, ctx: AppContext) {
           let imgUrls = await getPostImgurls(post, false, false)
 
           if (imgUrls && !post.record?.labels?.length) {
-            ret = await isNSFW(post.author, false)
+            ret = await isNSFW(post.author, false, post.uri)
 
             if (ret === -1) {
               let rows = [{
