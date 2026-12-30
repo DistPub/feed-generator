@@ -3,7 +3,7 @@ import {
   isCommit,
 } from './lexicon/types/com/atproto/sync/subscribeRepos'
 import { CreateOp, FirehoseSubscriptionBase, getOpsByType, OperationsByType } from './util/subscription'
-import { authorPostNotGoodTopic, getBW, isBot, isNSFW, isNotChineseWebsite, isNotGoodTag, isNotGoodUser, putBW, removeFromDB, signLabel } from './bw'
+import { authorPostNotGoodTopic, getBW, isBot, isNSFW, isNotChineseWebsite, isNotGoodTag, isNotGoodUser, putBW, removeFromDB, signLabel, SPAM_FACET_COUNT } from './bw'
 import { Record } from './lexicon/types/app/bsky/feed/post';
 import { getDid, getPostByUri, seq } from './config';
 import { delayToSync, getDB } from './dbpool';
@@ -18,8 +18,7 @@ import { detect } from 'tinyld'
 // 日/韩假名、谚文及其他非白名单字符一律拒绝；s 标志使前瞻跨行匹配。
 const regex = /^(?=.*\p{Script=Han})[\p{Script=Han}\p{Script=Bopomofo}\u00B7\u02C7\u02C9-\u02CB\u02D9a-zA-Z0-9\uFF10-\uFF19\uFF21-\uFF3A\uFF41-\uFF5A\p{P}\p{S}\p{Z}\s\p{No}\u200B\u200C\u200D\uFE0E\uFE0F\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}\u{1F3FB}-\u{1F3FF}\u20E3]*$/su;
 
-// 单帖富文本垃圾阈值：tag facet 数 + link facet 数 + 外部链接数 达到该值判 bot
-const SPAM_FACET_COUNT = 5
+// 单帖富文本垃圾阈值 SPAM_FACET_COUNT 定义在 ./bw，与 computeBot 的内容级检查共用
 
 function getEmbedImgurls(author: string, embed: any, comeFromSub: boolean) {
   let imgUrls: any = null

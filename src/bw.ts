@@ -145,6 +145,38 @@ export async function removeFromDB(did: string) {
       .execute()
 }
 
+// 单帖富文本垃圾阈值：tag facet 数 + link facet 数 + 外部链接数 达到该值判 bot
+// （收录链路 subscription.ts 与 computeBot 的内容级检查共用同一口径）
+export const SPAM_FACET_COUNT = 5
+
+// 检查 getAuthorFeed 返回的帖子列表里是否存在即时封禁信号：
+// 1) 任一帖子 tag facet 命中不良标签（isNotGoodTag）
+// 2) 任一帖子 tag 数 + link facet 数 + 外部链接数达到 SPAM_FACET_COUNT
+// 命中返回 true。用于 computeBot 在已拉取的最近 30 帖上做回溯式内容检查，
+// 弥补收录链路只能拦截新帖的盲区（如不良标签黑名单晚于发帖更新）。
+// 注意：转发项（带 reason）的 record 来自原作者，必须跳过避免误伤。
+export async function feedHasBadSignal(feed: any[]): Promise<boolean> {
+    for (let item of feed) {
+        if (item.reason) continue
+        const record = item.post?.record
+        if (!record) continue
+        const features = (record.facets ?? [])
+          .map((f: any) => f.features)
+          .reduce((s: any[], t: any) => [...s, ...t], [])
+        const tags = features
+          .filter((f: any) => f.$type === 'app.bsky.richtext.facet#tag')
+          .map((f: any) => f.tag)
+          .filter((t: any) => typeof t === 'string' && t !== '')
+        for (let tag of tags) {
+            if (await isNotGoodTag(tag)) return true
+        }
+        const linkCount = features.filter((f: any) => f.$type === 'app.bsky.richtext.facet#link').length
+        const externalCount = record.embed?.external ? 1 : 0
+        if (tags.length + linkCount + externalCount >= SPAM_FACET_COUNT) return true
+    }
+    return false
+}
+
 export async function computeBot(did: string, ret: any = undefined) {
     if (ret === undefined) ret = await getBW(did)
     // check topic
@@ -159,7 +191,20 @@ export async function computeBot(did: string, ret: any = undefined) {
     let url = `${process.env.PUBLIC_API}/xrpc/app.bsky.feed.getAuthorFeed?actor=${did}&filter=posts_no_replies&includePins=false&limit=30`
     let response = await fetch(url)
     let data = await response.json() as any
-    if (data.error || data.feed.length < 4) {
+    if (data.error) {
+        return -1
+    }
+
+    // 内容级即时检查（与收录链路同口径）：不良标签 / 单帖富文本垃圾阈值。
+    // 属内容判定，不依赖帖子数量，放在"不足 4 帖提前返回"之前
+    if (await feedHasBadSignal(data.feed)) {
+      ret.bot = 1
+      await putBW([ret])
+      await removeFromDB(did)
+      return ret.bot
+    }
+
+    if (data.feed.length < 4) {
         return -1
     }
 
