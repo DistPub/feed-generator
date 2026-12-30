@@ -3,7 +3,7 @@ import {
   isCommit,
 } from './lexicon/types/com/atproto/sync/subscribeRepos'
 import { CreateOp, FirehoseSubscriptionBase, getOpsByType, OperationsByType } from './util/subscription'
-import { authorPostNotGoodTopic, getBW, isBot, isNSFW, isNotChineseWebsite, isNotGoodTag, isNotGoodUser, putBW, removeFromDB, signLabel, SPAM_FACET_COUNT } from './bw'
+import { authorPostNotGoodTopic, extractTags, getBW, isBot, isNSFW, isNotChineseWebsite, isNotGoodTag, isNotGoodUser, putBW, removeFromDB, signLabel, SPAM_FACET_COUNT } from './bw'
 import { Record } from './lexicon/types/app/bsky/feed/post';
 import { getDid, getPostByUri, seq } from './config';
 import { delayToSync, getDB } from './dbpool';
@@ -305,13 +305,9 @@ export class FirehoseSubscription extends FirehoseSubscriptionBase {
       let selectPost = true
 
       // 话题过滤前置：标签 facet 检查 + 富文本计数（便宜检查提前，省去 OCR 等重开销）
-      const features = (post.record?.facets ?? [])
-        .map(item => item.features)
-        .reduce((s, t) => [...s, ...t], [])
-      const tags = features
-        .filter(item => item.$type === 'app.bsky.richtext.facet#tag')
-        .map(item => (item as any).tag)
-        .filter(t => typeof t === 'string' && t !== '')
+      // extractTags 会按 # 二次拆分连写标签（#绿帽#淫妻#... 协议层只算一个 facet），
+      // 得到真实的标签数组后再做黑名单匹配与数量阈值判定
+      const tags = extractTags(post.record?.facets)
 
       const banAuthor = async () => {
         let ret = await getBW(post.author)
@@ -332,7 +328,10 @@ export class FirehoseSubscription extends FirehoseSubscriptionBase {
 
       // 单帖 tag facet 数 + link facet 数 + 外部链接数 >= 阈值：视为营销/垃圾帖
       if (selectPost) {
-        const linkCount = features.filter(item => item.$type === 'app.bsky.richtext.facet#link').length
+        const linkCount = (post.record?.facets ?? [])
+          .flatMap(item => item.features ?? [])
+          .filter(item => item.$type === 'app.bsky.richtext.facet#link')
+          .length
         const externalCount = post.record?.embed?.external ? 1 : 0
         if (tags.length + linkCount + externalCount >= SPAM_FACET_COUNT) {
           selectPost = false

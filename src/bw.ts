@@ -149,6 +149,26 @@ export async function removeFromDB(did: string) {
 // （收录链路 subscription.ts 与 computeBot 的内容级检查共用同一口径）
 export const SPAM_FACET_COUNT = 5
 
+// 提取帖子的真实标签数组：先把所有 facet 的 features 拍平，取
+// app.bsky.richtext.facet#tag 类型，再对每个 tag 值按 # 二次拆分。
+// 原因：微博式连写标签（#绿帽#淫妻#试探#...，# 之间无空格）在协议层只会
+// 生成一个 tag facet（取值到首个空白字符为止），必须按内部 # 拆开才是
+// 用户视觉上的真实标签，否则数量阈值与不良标签黑名单都会被绕过。
+// 拆分后去掉首尾空白与空串；空 tag（纯 # 或 ## 边界）直接丢弃。
+export function extractTags(facets: any[] | undefined | null): string[] {
+    const features = (facets ?? [])
+        .map((f: any) => f.features)
+        .reduce((s: any[], t: any) => [...s, ...t], [])
+    const rawTags = features
+        .filter((f: any) => f.$type === 'app.bsky.richtext.facet#tag')
+        .map((f: any) => f.tag)
+        .filter((t: any) => typeof t === 'string' && t !== '')
+    return rawTags
+        .flatMap((t: string) => t.split('#'))
+        .map((t: string) => t.trim())
+        .filter((t: string) => t !== '')
+}
+
 // 检查 getAuthorFeed 返回的帖子列表里是否存在即时封禁信号：
 // 1) 任一帖子 tag facet 命中不良标签（isNotGoodTag）
 // 2) 任一帖子 tag 数 + link facet 数 + 外部链接数达到 SPAM_FACET_COUNT
@@ -160,17 +180,15 @@ export async function feedHasBadSignal(feed: any[]): Promise<boolean> {
         if (item.reason) continue
         const record = item.post?.record
         if (!record) continue
-        const features = (record.facets ?? [])
-          .map((f: any) => f.features)
-          .reduce((s: any[], t: any) => [...s, ...t], [])
-        const tags = features
-          .filter((f: any) => f.$type === 'app.bsky.richtext.facet#tag')
-          .map((f: any) => f.tag)
-          .filter((t: any) => typeof t === 'string' && t !== '')
+        // 按 # 二次拆分得到真实标签数组（连写标签在协议层只算一个 facet）
+        const tags = extractTags(record.facets)
         for (let tag of tags) {
             if (await isNotGoodTag(tag)) return true
         }
-        const linkCount = features.filter((f: any) => f.$type === 'app.bsky.richtext.facet#link').length
+        const linkCount = (record.facets ?? [])
+          .flatMap((f: any) => f.features ?? [])
+          .filter((f: any) => f.$type === 'app.bsky.richtext.facet#link')
+          .length
         const externalCount = record.embed?.external ? 1 : 0
         if (tags.length + linkCount + externalCount >= SPAM_FACET_COUNT) return true
     }
