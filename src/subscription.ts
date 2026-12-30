@@ -31,6 +31,15 @@ function getEmbedImgurls(author: string, embed: any, comeFromSub: boolean) {
     imgUrls = imgLinks.join()
   }
 
+  else if (embed?.items) {
+    // app.bsky.embed.gallery 图库嵌入，字段名是 items（不是 images）
+    const items = embed.items as Array<any>
+    const imgLinks = items.filter(item => item?.image).map(item => {
+      return `https://fatesky-cdn.hukoubook.com/img/feed_thumbnail/plain/${author}/${comeFromSub ? item.image.ref : item.image.ref.$link}`
+    })
+    imgUrls = imgLinks.length ? imgLinks.join() : null
+  }
+
   else if (embed?.video) {
     const video = embed.video as any
     imgUrls = `https://fatesky-cdn.hukoubook.com/watch/${author}/${comeFromSub ? video.ref : video.ref.$link }/thumbnail.jpg`
