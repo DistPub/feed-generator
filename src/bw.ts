@@ -253,6 +253,31 @@ export function getTextWithoutFacets(record: any) {
   return stripRanges(record.text, ignores)
 }
 
+// —— link facet 合法性检查 ——
+// bridgy-fed 等第三方桥接/自动发帖工具（swarm 签到、misskey 同步等）生成的帖子，
+// link facet 的高亮文本可能不是 URL（如 swarm checkin 的高亮只有 "swarmapp" 字样，
+// 来自 HTML <a> 锚文本）。正常客户端的 link facet 高亮文本一定是完整链接或域名形式。
+// 命中非法 link facet 的帖子视为第三方 app 自动产生的内容：仅忽略该帖、不标记作者
+//（这类作者大概率是真实账号，isbot=0，不能 ban）。
+// 合法口径（宽松，减少误伤）：完整 http(s) URL，或域名形式（无协议高亮，允许端口/路径/查询）。
+export function hasInvalidLinkFacet(record: any): boolean {
+  const text: string = record?.text ?? ''
+  const facets = record?.facets ?? []
+  for (const facet of facets) {
+    const isLink = (facet.features ?? []).some((f: any) => f.$type === 'app.bsky.richtext.facet#link')
+    if (!isLink) continue
+    const s = utf8OffsetToIndex(text, facet.index?.byteStart ?? 0)
+    const e = utf8OffsetToIndex(text, facet.index?.byteEnd ?? 0)
+    const highlighted = text.slice(s, e).trim()
+    const isAbsoluteUrl = /^https?:\/\/\S+$/i.test(highlighted)
+    const isDomainLike = /^[a-z0-9][a-z0-9._-]*\.[a-z]{2,}(:\d+)?([\/?#]\S*)?$/i.test(highlighted)
+    if (!isAbsoluteUrl && !isDomainLike) {
+      return true
+    }
+  }
+  return false
+}
+
 // 检查 getAuthorFeed 返回的帖子列表里是否存在即时封禁信号：
 // 1) 任一帖子 tag facet 命中不良标签（isNotGoodTag）
 // 2) 任一帖子 tag 数 + link facet 数 + 外部链接数达到 SPAM_FACET_COUNT

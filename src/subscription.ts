@@ -3,7 +3,7 @@ import {
   isCommit,
 } from './lexicon/types/com/atproto/sync/subscribeRepos'
 import { CreateOp, FirehoseSubscriptionBase, getOpsByType, OperationsByType } from './util/subscription'
-import { authorPostNotGoodTopic, extractTags, getBW, getTextWithoutFacets, isBot, isFragmentedText, isNSFW, isNotChineseWebsite, isNotGoodTag, isNotGoodUser, putBW, removeFromDB, signLabel, stripRanges, FRAG_MAX_MEAN_LEN, FRAG_MIN_SHORT_RATIO, SPAM_FACET_COUNT } from './bw'
+import { authorPostNotGoodTopic, extractTags, getBW, getTextWithoutFacets, hasInvalidLinkFacet, isBot, isFragmentedText, isNSFW, isNotChineseWebsite, isNotGoodTag, isNotGoodUser, putBW, removeFromDB, signLabel, stripRanges, FRAG_MAX_MEAN_LEN, FRAG_MIN_SHORT_RATIO, SPAM_FACET_COUNT } from './bw'
 import { Record } from './lexicon/types/app/bsky/feed/post';
 import { getDid, getPostByUri, seq } from './config';
 import { delayToSync, getDB } from './dbpool';
@@ -163,6 +163,11 @@ export class FirehoseSubscription extends FirehoseSubscriptionBase {
         if (create.record?.facets?.length) {
           const text: string = getTextWithoutFacets(create.record)
           if (text.trim() === '') {
+            return false
+          }
+          // link facet 高亮文本不是合法 URL：多为 bridgy-fed 等第三方桥接/自动发帖
+          // 工具产生的帖子（真实账号、isbot=0），仅忽略该帖，不标记作者
+          if (hasInvalidLinkFacet(create.record)) {
             return false
           }
         }
