@@ -7,6 +7,7 @@ import { authorPostNotGoodTopic, extractTags, getBW, getTextWithoutFacets, hasIn
 import { Record } from './lexicon/types/app/bsky/feed/post';
 import { getDid, getPostByUri, seq } from './config';
 import { delayToSync, getDB } from './dbpool';
+import { hasDirtyWord } from './dirtywords';
 import { tokenize, removeUrlsAndMentions, zhTokenSeparator, getTopics } from './topic';
 import { Database } from './db';
 import { detect } from 'tinyld'
@@ -172,6 +173,15 @@ export class FirehoseSubscription extends FirehoseSubscriptionBase {
           }
         }
         return true
+      })
+      .filter((create) => {
+        // 赃字过滤：正文 + 外链标题命中赃字表（DIRTY_WORD_URL，每小时同步）则丢弃，
+        // 仅丢帖不标记作者；判定口径与中文判定一致（正文加外链标题，不含链接描述）
+        let dirtyContent = create.record.text
+        if (create.record?.embed?.external) {
+          dirtyContent += (create.record.embed.external as any).title ?? ''
+        }
+        return !hasDirtyWord(dirtyContent)
       })
       .filter((create) => {
         // check content first

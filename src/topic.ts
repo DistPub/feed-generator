@@ -4,7 +4,7 @@ import { removeStopwords, eng, zho } from 'stopword'
 import { urlPattern } from './config';
 import * as OpenCC from 'opencc-js';
 
-const converter = OpenCC.Converter({ from: 'tw', to: 'cn' });
+export const converter = OpenCC.Converter({ from: 'tw', to: 'cn' });
 const jieba = Jieba.withDict(dict)
 
 export async function updateJieBaDict() {

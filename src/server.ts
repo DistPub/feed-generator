@@ -19,11 +19,13 @@ import { initDBPool, deleteDB, syncDBFile, checkTalkTooMUchPeopleIsBot, storage 
 import { loggerMiddleware } from './logger'
 import { Sentry } from './sentry'
 import { updateJieBaDict } from './topic'
+import { updateDirtyWords } from './dirtywords'
 import { updateSystemBoard } from './board'
 
 export async function syncData(db: Database) {
   await syncDBFile()
   await updateJieBaDict()
+  await updateDirtyWords()
   await updateSystemBoard()
 }
 
