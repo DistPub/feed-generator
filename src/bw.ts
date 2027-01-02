@@ -150,10 +150,12 @@ export async function removeFromDB(did: string) {
 export const SPAM_FACET_COUNT = 5
 
 // 提取帖子的真实标签数组：先把所有 facet 的 features 拍平，取
-// app.bsky.richtext.facet#tag 类型，再对每个 tag 值按 # 二次拆分。
+// app.bsky.richtext.facet#tag 类型，再对每个 tag 值按 #/＃ 二次拆分。
 // 原因：微博式连写标签（#绿帽#淫妻#试探#...，# 之间无空格）在协议层只会
 // 生成一个 tag facet（取值到首个空白字符为止），必须按内部 # 拆开才是
 // 用户视觉上的真实标签，否则数量阈值与不良标签黑名单都会被绕过。
+// 拆分需同时兼容半角 #（U+0023）与全角 ＃（U+FF03）：部分客户端/输入法
+// 会产出全角井号连写（如 ＃反差＃跨年战袍＃...），只按半角拆会被绕过。
 // 拆分后去掉首尾空白与空串；空 tag（纯 # 或 ## 边界）直接丢弃。
 export function extractTags(facets: any[] | undefined | null): string[] {
     const features = (facets ?? [])
@@ -164,7 +166,7 @@ export function extractTags(facets: any[] | undefined | null): string[] {
         .map((f: any) => f.tag)
         .filter((t: any) => typeof t === 'string' && t !== '')
     return rawTags
-        .flatMap((t: string) => t.split('#'))
+        .flatMap((t: string) => t.split(/[#＃]/))
         .map((t: string) => t.trim())
         .filter((t: string) => t !== '')
 }
@@ -518,9 +520,10 @@ export async function isNotGoodTopic(topic: string) {
 }
 
 // 不良标签列表存于 not.db 的 not_good_tag 表（gh actions 生成，随 not.db 定时同步），
-// 列表侧统一存不带 # 的小写裸标签；比较时归一化：去首尾 # + 转小写。
+// 列表侧统一存不带 # 的小写裸标签；比较时归一化：去首尾 #/＃ + 转小写，
+// 同时兼容半角 #（U+0023）与全角 ＃（U+FF03）。
 // 注意 facet 的 tag 字段规范上不带 #，但双井号标签（##xx）及部分第三方客户端
-// 生成的 #xx# 会带，统一剥掉保证口径一致。
+// 生成的 #xx#、全角 ＃xx＃ 会带，统一剥掉保证口径一致。
 // 表存在性做模块级缓存，not.db 同步替换后需调 invalidateNotGoodTagCache 刷新
 let notGoodTagTableExists: boolean | null = null
 export function invalidateNotGoodTagCache() {
@@ -538,7 +541,7 @@ export async function isNotGoodTag(tag: string) {
   if (!notGoodTagTableExists) {
     return false
   }
-  const normalized = tag.toLowerCase().replace(/^#+/, '').replace(/#+$/, '')
+  const normalized = tag.toLowerCase().replace(/^[#＃]+/, '').replace(/[#＃]+$/, '')
   const rows = await db.selectFrom('not_good_tag')
   .selectAll()
   .where('not_good_tag.tag', '=', normalized)

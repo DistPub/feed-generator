@@ -7,7 +7,7 @@
 5. 当作者是机器人，post包含external链接，判断链接标题（不含描述，与第3条口径一致）是否中文内容，不是过滤掉，是再判断hostname，非中国国别域名过滤掉，是再判断社区类网站或非中国网站，过滤掉
 6. 当post不包含图片，入post库
 7. 当post包含图片（可能来自于引用，含 app.bsky.embed.images 与 app.bsky.embed.gallery 图库嵌入，图库字段为 items），且post自身没有标记，进入nsfw复核流程
-8. 帖子带标签facet（tag），标签内容命中不良标签列表（not.db 的 not_good_tag 表，随 not.db 定时同步，列表存不带#的小写裸标签；比较时归一化：去首尾# + 转小写，兼容双井号标签和 #xx# 风格），标记bot=1并删除该作者已有帖子
+8. 帖子带标签facet（tag），标签内容命中不良标签列表（not.db 的 not_good_tag 表，随 not.db 定时同步，列表存不带#的小写裸标签；比较时归一化：去首尾# + 转小写，兼容双井号标签和 #xx# 风格；标签提取与归一化同时兼容半角 # 与全角 ＃，防连写全角标签绕过），标记bot=1并删除该作者已有帖子
 9. 单帖 tag facet 数 + link facet 数 + 外部链接数（自身 embed.external，引用帖内层不计）大于等于 5，视为营销/垃圾帖，标记bot=1并删除该作者已有帖子（阈值 SPAM_FACET_COUNT 常量可调）
 
 ### 定时任务
